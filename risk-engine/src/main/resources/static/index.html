@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Risk Engine Dashboard</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { font-family: 'Segoe UI', system-ui, sans-serif; margin: 0; padding: 20px; background: #0f172a; color: #e2e8f0; }
+        .container { max-width: 1000px; margin: 0 auto; }
+        h1 { color: #38bdf8; font-size: 1.5rem; margin-bottom: 24px; }
+        .card { background: #1e293b; border-radius: 8px; padding: 20px; margin-bottom: 20px; border: 1px solid #334155; }
+        .card h2 { margin: 0 0 16px; font-size: 1rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; }
+        form { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; align-items: end; }
+        label { display: block; font-size: 0.75rem; color: #94a3b8; margin-bottom: 4px; }
+        input, select { padding: 8px 12px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #e2e8f0; font-size: 0.9rem; }
+        button { padding: 10px 20px; background: #0ea5e9; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; }
+        button:hover { background: #0284c7; }
+        table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+        th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #334155; }
+        th { color: #94a3b8; font-weight: 500; }
+        .alert { background: #7f1d1d; border: 1px solid #b91c1c; color: #fecaca; padding: 12px; border-radius: 6px; margin-bottom: 8px; }
+        .alert-time { font-size: 0.75rem; opacity: 0.8; }
+        .empty { color: #64748b; font-style: italic; padding: 20px; text-align: center; }
+        .badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 0.75rem; }
+        .badge-filled { background: #065f46; color: #6ee7b7; }
+        .badge-partial { background: #78350f; color: #fcd34d; }
+        .badge-new { background: #1e3a8a; color: #93c5fd; }
+        .notional { font-family: ui-monospace, monospace; color: #34d399; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>⚡ Risk Engine Dashboard</h1>
+
+        <div class="card">
+            <h2>Ingest Trade</h2>
+            <form id="tradeForm">
+                <div><label>Trade ID</label><input type="text" name="tradeId" placeholder="T001" required></div>
+                <div><label>Symbol</label><input type="text" name="symbol" placeholder="AAPL" required></div>
+                <div><label>Desk</label><input type="text" name="deskId" placeholder="DESK_A" required></div>
+                <div><label>Notional ($)</label><input type="number" name="notional" placeholder="5000000" step="1000" required></div>
+                <div><label>Status</label>
+                    <select name="status">
+                        <option value="NEW">NEW</option>
+                        <option value="PARTIAL">PARTIAL</option>
+                        <option value="FILLED">FILLED</option>
+                    </select>
+                </div>
+                <div><button type="submit">Add Trade</button></div>
+            </form>
+        </div>
+
+        <div class="card">
+            <h2>🚨 Risk Alerts (>&$10M FILLED)</h2>
+            <div id="alerts"></div>
+        </div>
+
+        <div class="card">
+            <h2>Hot Trades</h2>
+            <div id="trades"></div>
+        </div>
+    </div>
+
+    <script>
+        const API = '/api';
+        async function fetchJson(url) {
+            const r = await fetch(url);
+            if (!r.ok) throw new Error(r.statusText);
+            return r.json();
+        }
+        async function postTrade(data) {
+            const r = await fetch(API + '/trades', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(data)
+            });
+            if (!r.ok) throw new Error(await r.text());
+            return r.json();
+        }
+        function formatNotional(n) { return '$' + Number(n).toLocaleString('en-US', {maximumFractionDigits: 0}); }
+        function statusBadge(s) { return '<span class="badge badge-' + s.toLowerCase() + '">' + s + '</span>'; }
+        function renderAlerts(alerts) {
+            const el = document.getElementById('alerts');
+            if (!alerts.length) { el.innerHTML = '<div class="empty">No risk breaches yet. Add a FILLED trade >$10M to trigger.</div>'; return; }
+            el.innerHTML = alerts.map(a => `
+                <div class="alert">
+                    <strong>${a.tradeId}</strong> | ${a.deskId} | ${formatNotional(a.notional)}
+                    <div class="alert-time">${new Date(a.timestamp).toLocaleString()}</div>
+                </div>
+            `).join('');
+        }
+        function renderTrades(trades) {
+            const el = document.getElementById('trades');
+            if (!trades.length) { el.innerHTML = '<div class="empty">No trades. Use the form above to add.</div>'; return; }
+            el.innerHTML = '<table><thead><tr><th>Trade ID</th><th>Symbol</th><th>Desk</th><th>Notional</th><th>Status</th></tr></thead><tbody>' +
+                trades.map(t => `<tr><td>${t.tradeId}</td><td>${t.symbol}</td><td>${t.deskId}</td><td class="notional">${formatNotional(t.notional)}</td><td>${statusBadge(t.status)}</td></tr>`).join('') +
+                '</tbody></table>';
+        }
+        async function refresh() {
+            try {
+                const [trades, alerts] = await Promise.all([fetchJson(API + '/trades'), fetchJson(API + '/alerts')]);
+                renderTrades(trades);
+                renderAlerts(alerts);
+            } catch (e) {
+                document.getElementById('trades').innerHTML = '<div class="empty">Error: ' + e.message + '</div>';
+            }
+        }
+        document.getElementById('tradeForm').onsubmit = async (e) => {
+            e.preventDefault();
+            const fd = new FormData(e.target);
+            try {
+                await postTrade({
+                    tradeId: fd.get('tradeId'),
+                    symbol: fd.get('symbol'),
+                    deskId: fd.get('deskId'),
+                    notional: parseFloat(fd.get('notional')),
+                    status: fd.get('status')
+                });
+                await refresh();
+            } catch (err) { alert('Error: ' + err.message); }
+        };
+        refresh();
+        setInterval(refresh, 3000);
+    </script>
+</body>
+</html>
